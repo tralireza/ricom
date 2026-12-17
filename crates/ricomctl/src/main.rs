@@ -31,7 +31,7 @@ COMMANDS:
     unredir <state>   Fullscreen compositor bypass: on (allow, perf default) |
                       off (always composite, so effects show) | toggle
     list              List tracked windows
-    get               Show each transition's (open|close|show|hide|move|focus)
+    get               Show each transition's (open|close|show|hide|move|tag|tag-in|tag-out|focus)
                       effect + params, current vs the compiled default
     inspect <win>     Show one window (id: decimal or 0x hex)
     notify <text> [s] Show an on-screen message for [s] seconds (default: config)
@@ -41,7 +41,7 @@ COMMANDS:
                       (fx: spin|pop|stretch|unroll|slide|wobble|wave|ripple|drain|reset;
                        params override [anim] defaults, e.g. amplitude=0.1 duration=3)
     set <cat> <fx> [k=v …]  Live-select a transition's effect (session-only; a
-                      reload/SIGHUP reverts). cat: open|close|show|hide|move|focus
+                       reload/SIGHUP reverts). cat: open|close|show|hide|move|tag|tag-in|tag-out|focus
     font <path> [size]  Live-swap the on-screen text font (session-only; a
                       reload/SIGHUP reverts). size = global multiplier (default: keep)
     effects           List effects and their params
@@ -378,6 +378,9 @@ fn print_window_detail(w: &proto::WinInfo) {
             ("show", &a.show),
             ("hide", &a.hide),
             ("move", &a.r#move),
+            ("tag", &a.tag),
+            ("tag-in", &a.tag_in),
+            ("tag-out", &a.tag_out),
             ("focus", &a.focus),
         ];
         for (cat, val) in rows {

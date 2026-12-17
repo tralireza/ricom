@@ -72,6 +72,21 @@ fn opacity_defaults_opaque_and_settles() {
 }
 
 #[test]
+fn tag_out_moves_and_fades_without_unmapping_or_closing() {
+    let mut s = WindowStack::new();
+    s.add_top(win(1, true));
+
+    s.tag_out(1, [400.0, 0.0], [400.0, -800.0], 0.2, Easing::EaseOut, true);
+
+    let w = s.get(1).unwrap();
+    assert!(w.is_mapped());
+    assert!(!w.closing);
+    assert!(w.fade.is_animating());
+    assert!(w.translate.is_animating());
+    assert_eq!(w.translate.current(), [400.0, 0.0]);
+}
+
+#[test]
 fn fade_in_animates_then_settles() {
     let mut s = WindowStack::new();
     s.add_top(win(1, true));

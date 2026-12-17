@@ -40,7 +40,7 @@ const SPIN_DEFAULT_DEG: f64 = 360.0;
 /// How many levels `toplevel_of` climbs from a client (or a child window of one, where
 /// X input focus may sit) to its tracked top-level before giving up.
 const TOPLEVEL_SEARCH_DEPTH: usize = 8;
-use config::{Axis, Category, Config, Edge, FocusSource, OsdEffect, Primitive, RuleResult, WindowMatch};
+use config::{AnimSel, Axis, Category, Config, Edge, FocusSource, OsdEffect, Primitive, RuleResult, WindowMatch};
 use wm::anim::Fade;
 use wm::{Win, WindowId, WindowStack};
 use xconn::{DisplayInfo, XConn};
@@ -73,6 +73,12 @@ fn parse_corner(s: &str) -> Option<HudCorner> {
 /// top-right for anything unrecognised).
 fn hud_corner(s: &str) -> HudCorner {
     parse_corner(s).unwrap_or(HudCorner::TopRight)
+}
+
+/// True when a window's horizontal extent lies completely outside root bounds.
+/// dwm's showhide() parks hidden tag clients at x = -2 * window width.
+fn horizontally_offscreen(rect: [f32; 4], root_width: f32) -> bool {
+    rect[0] + rect[2] <= 0.0 || rect[0] >= root_width
 }
 
 /// Does an outer rectangle (position, size, uniform border) cover the whole root?
@@ -1715,7 +1721,8 @@ impl App {
     /// `ricomctl set <category> <effect> [k=v…]` — live-select a transition's effect
     /// (+ optional params), session-only: mutates `self.config.anim.<category>`, so a
     /// `reload`/SIGHUP reverts. Takes effect on the next open/close/show/hide/move
-    /// (resolved per-window). `focus` is a bare effect name (no params in the current
+    /// (resolved per-window). `tag` sets both tag directions; `tag-in`/`tag-out`
+    /// override one direction. `focus` is a bare effect name (no params in the current
     /// model).
     #[cfg(unix)]
     fn set_anim(&mut self, category: &str, effect: &str, params: &[(String, String)]) -> proto::Reply {
@@ -1746,9 +1753,12 @@ impl App {
                 "show" => Category::Show,
                 "hide" => Category::Hide,
                 "move" => Category::Move,
+                "tag" | "workspace" => Category::Tag,
+                "tag-in" | "tag_in" => Category::TagIn,
+                "tag-out" | "tag_out" => Category::TagOut,
                 _ => {
                     return proto::Reply::Error(format!(
-                        "unknown category '{category}' (open|close|show|hide|move|focus)"
+                        "unknown category '{category}' (open|close|show|hide|move|tag|tag-in|tag-out|focus)"
                     ));
                 }
             };
@@ -1777,6 +1787,13 @@ impl App {
                 Category::Show => self.config.anim.show = sel,
                 Category::Hide => self.config.anim.hide = sel,
                 Category::Move => self.config.anim.r#move = sel,
+                Category::Tag => {
+                    self.config.anim.tag = Some(sel);
+                    self.config.anim.tag_in = None;
+                    self.config.anim.tag_out = None;
+                }
+                Category::TagIn => self.config.anim.tag_in = Some(sel),
+                Category::TagOut => self.config.anim.tag_out = Some(sel),
             }
         }
         tracing::info!(category, effect, params = params.len(), "set anim (session-only)");
@@ -1793,7 +1810,14 @@ impl App {
     fn get_anim(&self) -> proto::Reply {
         let cur = &self.config.anim;
         let def = config::Anim::default();
-        let mut anims = Vec::with_capacity(6);
+        let none = AnimSel::Preset("none".to_string());
+        let tag = cur.tag.as_ref().unwrap_or(&none);
+        let tag_in = cur.tag_in.as_ref().or(cur.tag.as_ref()).unwrap_or(&none);
+        let tag_out = cur.tag_out.as_ref().or(cur.tag.as_ref()).unwrap_or(&none);
+        let default_tag = def.tag.as_ref().unwrap_or(&none);
+        let default_tag_in = def.tag_in.as_ref().or(def.tag.as_ref()).unwrap_or(&none);
+        let default_tag_out = def.tag_out.as_ref().or(def.tag.as_ref()).unwrap_or(&none);
+        let mut anims = Vec::with_capacity(8);
         for (event, c, d) in [
             ("open", &cur.open, &def.open),
             ("close", &cur.close, &def.close),
@@ -1807,6 +1831,19 @@ impl App {
                 params: config::effective_params(c, cur),
                 default_effect: d.label(),
                 default_params: config::effective_params(d, &def),
+            });
+        }
+        for (event, current, default) in [
+            ("tag", tag, default_tag),
+            ("tag-in", tag_in, default_tag_in),
+            ("tag-out", tag_out, default_tag_out),
+        ] {
+            anims.push(proto::AnimInfo {
+                event: event.to_string(),
+                effect: current.label(),
+                params: config::effective_params(current, cur),
+                default_effect: default.label(),
+                default_params: config::effective_params(default, &def),
             });
         }
         anims.push(proto::AnimInfo {
@@ -1840,6 +1877,21 @@ impl App {
         let show = pick("show", &rr.show, &g.show);
         let hide = pick("hide", &rr.hide, &g.hide);
         let r#move = pick("move", &rr.r#move, &g.r#move);
+        let none = AnimSel::Preset("none".to_string());
+        let global_tag = g.tag.as_ref().unwrap_or(&none);
+        let global_tag_in = g.tag_in.as_ref().or(g.tag.as_ref()).unwrap_or(&none);
+        let global_tag_out = g.tag_out.as_ref().or(g.tag.as_ref()).unwrap_or(&none);
+        let tag_in_rule = rr.tag_in.as_ref().or(rr.tag.as_ref());
+        let tag_in = pick("tag-in", &tag_in_rule.cloned(), global_tag_in);
+        let tag_out_rule = rr.tag_out.as_ref().or(rr.tag.as_ref());
+        let tag_out = pick("tag-out", &tag_out_rule.cloned(), global_tag_out);
+        let tag = match &rr.tag {
+            Some(spec) => {
+                overridden.push("tag".to_string());
+                spec.label()
+            }
+            None => global_tag.label(),
+        };
         let focus = match &rr.focus {
             Some(f) => {
                 overridden.push("focus".to_string());
@@ -1847,7 +1899,7 @@ impl App {
             }
             None => g.focus.clone(),
         };
-        proto::WinAnim { open, close, show, hide, r#move, focus, overridden }
+        proto::WinAnim { open, close, show, hide, r#move, tag, tag_in, tag_out, focus, overridden }
     }
 
     /// The focus-triggered effect for `id`: a matching rule's `focus`, else the
@@ -2096,7 +2148,7 @@ impl App {
         let spec = self.config.spec_for(&self.window_match(id), cat);
         let dur = spec.duration.unwrap_or(self.config.anim.duration);
         match cat {
-            Category::Open | Category::Show => {
+            Category::Open | Category::Show | Category::TagIn => {
                 // Clean slate so blocks absent from the spec leave their property
                 // at rest (a window re-mapped after fading/sliding out).
                 self.windows.reset_transforms(id);
@@ -2268,8 +2320,35 @@ impl App {
                 }
                 started
             }
-            Category::Move => false,
+            Category::Tag | Category::Move | Category::TagOut => false,
         }
+    }
+
+    /// Animate a dwm tag departure from its old visible rect to an edge while
+    /// retaining the mapped window and its pixmap for the next tag visit.
+    fn start_tag_out(&mut self, id: WindowId, old: [f32; 4], new: [f32; 4]) -> bool {
+        let spec = self.config.spec_for(&self.window_match(id), Category::TagOut);
+        let translate = spec.blocks.iter().find_map(|block| match block {
+            Primitive::Translate { dx, dy, edge, easing } => Some((*dx, *dy, *edge, *easing)),
+            _ => None,
+        });
+        let fade = spec.blocks.iter().any(|b| matches!(b, Primitive::Opacity { .. }));
+        if translate.is_none() && !fade {
+            return false;
+        }
+        if let Some((dx, dy, edge, easing)) = translate
+            && !caps_allow(self.caps, &Primitive::Translate { dx, dy, edge, easing })
+        {
+            return false;
+        }
+        let from = [old[0] - new[0], old[1] - new[1]];
+        let (off, easing) = translate
+            .map(|(dx, dy, edge, easing)| (resolve_offset(dx, dy, edge, old, self.screen()), easing))
+            .unwrap_or(([0.0, 0.0], config::Easing::default()));
+        let to = [from[0] + off[0], from[1] + off[1]];
+        let duration = spec.duration.unwrap_or(self.config.anim.duration);
+        self.windows.tag_out(id, from, to, duration, map_easing(easing), fade);
+        true
     }
 
     /// A window's outer rect `[x, y, w, h]` (border included) as floats — the
@@ -3246,7 +3325,13 @@ impl App {
                 // Capture the OLD outer rect before `configure` overwrites it — the
                 // wobble mesh lags from here toward the new geometry. Only a mapped,
                 // non-closing window wobbles (skips create-time placement + fade-outs).
-                let old_wobble = self.windows.get(e.window).map(|w| (self.outer_rect(w), w.is_mapped() && !w.closing));
+                let old_wobble = self.windows.get(e.window).map(|w| {
+                    (
+                        self.outer_rect(w),
+                        w.is_mapped() && !w.closing,
+                        w.fade.is_animating() || w.translate.is_animating() || w.wobble.is_some(),
+                    )
+                });
                 self.windows
                     .configure(e.window, e.x, e.y, e.width, e.height, e.border_width, above);
                 // Move/resize wobble: if the resolved `move` spec has a wobble block,
@@ -3265,11 +3350,35 @@ impl App {
                         )),
                         _ => None,
                     });
-                let mv = old_wobble.filter(|&(_, animatable)| animatable).and_then(|(old_rect, _)| {
-                    let new_rect = self.windows.get(e.window).map(|w| self.outer_rect(w))?;
-                    (new_rect != old_rect).then_some((old_rect, new_rect))
+                let move_animating = old_wobble.is_some_and(|(_, _, active)| active);
+                let mv = old_wobble
+                    .filter(|&(_, animatable, _)| animatable)
+                    .and_then(|(old_rect, _, _)| {
+                        let new_rect = self.windows.get(e.window).map(|w| self.outer_rect(w))?;
+                        (new_rect != old_rect).then_some((old_rect, new_rect))
+                    });
+                let root_width = self.x.root_width as f32;
+                let tag_entry = mv.is_some_and(|(old, new)| {
+                    horizontally_offscreen(old, root_width) && !horizontally_offscreen(new, root_width)
                 });
-                if self.redirected
+                let tag_exit = mv.is_some_and(|(old, new)| {
+                    !horizontally_offscreen(old, root_width) && horizontally_offscreen(new, root_width)
+                });
+                let tag_transition = tag_entry || tag_exit;
+                // dwm parks hidden tag clients at x = -2 * window width, then moves
+                // newly visible clients back onscreen. Use tag-specific effects in both
+                // directions instead of ordinary move/wobble animation.
+                if tag_entry && self.redirected && self.gfx.contains_key(&e.window) {
+                    self.start_anim(e.window, Category::TagIn, false);
+                    self.ensure_frame_timer();
+                } else if tag_exit && self.redirected && self.gfx.contains_key(&e.window)
+                    && let Some((old_rect, new_rect)) = mv
+                    && self.start_tag_out(e.window, old_rect, new_rect)
+                {
+                    self.ensure_frame_timer();
+                } else if !tag_transition
+                    && !move_animating
+                    && self.redirected
                     && self.caps.mesh // a mesh-less backend (XRender) can't wobble; skip (window just moves)
                     && let Some((spring, friction)) = wobble
                     && let Some((old_rect, new_rect)) = mv

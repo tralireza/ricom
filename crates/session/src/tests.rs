@@ -10,6 +10,15 @@ fn p(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[test]
+fn dwm_tag_switch_offscreen_detection() {
+    let root_width = 3648.0;
+    assert!(horizontally_offscreen([-1600.0, 0.0, 800.0, 600.0], root_width));
+    assert!(horizontally_offscreen([3648.0, 0.0, 800.0, 600.0], root_width));
+    assert!(!horizontally_offscreen([0.0, 0.0, 800.0, 600.0], root_width));
+    assert!(!horizontally_offscreen([1920.0, 0.0, 800.0, 600.0], root_width));
+}
+
+#[test]
 fn caps_allow_gates_scale_shader_mesh() {
     // The seam invariant behind the XRender backend: session must not arm a primitive
     // the active backend can't render. A scaleless backend (XRender: no SetPictureTransform)
