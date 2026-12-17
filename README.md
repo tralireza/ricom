@@ -554,6 +554,7 @@ transition (open / close / show / hide / tag / tag-in / tag-out / move) by a nam
 slide/drop, boing (spring-mesh spawn), wobbly-windows, burn dissolve, directional stretch/unroll,
 minimize (shrink-to-point genie), a GPU spin (rotate-about-centre), a traveling wave, a radial ripple
 (per-pixel refraction), and a whirlpool drain (a destructive close, or a non-destructive `animate` drain-to-a-point);
+tag transitions detect dwm-style offscreen workspace moves, with separate entry and exit animations;
 and **inactive-window dimming** (unfocused windows dim; focus from `_NET_ACTIVE_WINDOW` or X
 FocusChange, per-rule exemptible); and a **Unix-socket control channel** (`ricomctl`) —
 live `list` / `inspect` / `animate` / `set` / `effects` / `fps toggle` / `unredir` / `reload` over a per-`$DISPLAY` socket.

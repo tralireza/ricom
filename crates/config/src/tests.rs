@@ -629,6 +629,13 @@ tag_out = { blocks = [ { block = "opacity" }, { block = "translate", edge = "top
 }
 
 #[test]
+fn tag_out_accepts_fade_without_translate() {
+    let c: Config = toml::from_str("[anim]\ntag_out = \"fade\"\n").unwrap();
+    assert!(c.validate().is_empty());
+    assert_eq!(c.spec_for(&WindowMatch::default(), Category::TagOut).blocks, FADE_BLOCKS);
+}
+
+#[test]
 fn validate_warns_unknown_preset_and_bad_combo() {
     let c: Config = toml::from_str("[anim]\nopen = \"sparkle\"\n").unwrap();
     assert!(c.validate().iter().any(|s| s.contains("anim.open") && s.contains("sparkle")));

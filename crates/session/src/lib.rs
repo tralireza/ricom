@@ -2328,20 +2328,25 @@ impl App {
     /// retaining the mapped window and its pixmap for the next tag visit.
     fn start_tag_out(&mut self, id: WindowId, old: [f32; 4], new: [f32; 4]) -> bool {
         let spec = self.config.spec_for(&self.window_match(id), Category::TagOut);
-        let Some((dx, dy, edge, easing)) = spec.blocks.iter().find_map(|block| match block {
+        let translate = spec.blocks.iter().find_map(|block| match block {
             Primitive::Translate { dx, dy, edge, easing } => Some((*dx, *dy, *edge, *easing)),
             _ => None,
-        }) else {
+        });
+        let fade = spec.blocks.iter().any(|b| matches!(b, Primitive::Opacity { .. }));
+        if translate.is_none() && !fade {
             return false;
-        };
-        if !caps_allow(self.caps, &Primitive::Translate { dx, dy, edge, easing }) {
+        }
+        if let Some((dx, dy, edge, easing)) = translate
+            && !caps_allow(self.caps, &Primitive::Translate { dx, dy, edge, easing })
+        {
             return false;
         }
         let from = [old[0] - new[0], old[1] - new[1]];
-        let off = resolve_offset(dx, dy, edge, old, self.screen());
+        let (off, easing) = translate
+            .map(|(dx, dy, edge, easing)| (resolve_offset(dx, dy, edge, old, self.screen()), easing))
+            .unwrap_or(([0.0, 0.0], config::Easing::default()));
         let to = [from[0] + off[0], from[1] + off[1]];
         let duration = spec.duration.unwrap_or(self.config.anim.duration);
-        let fade = spec.blocks.iter().any(|b| matches!(b, Primitive::Opacity { .. }));
         self.windows.tag_out(id, from, to, duration, map_easing(easing), fade);
         true
     }
