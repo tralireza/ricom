@@ -451,6 +451,26 @@ impl WindowStack {
         }
     }
 
+    /// Animate a still-mapped window out during a tag switch. `from` and `to`
+    /// are render offsets relative to the window's new X geometry, which may
+    /// already be parked offscreen by the window manager. Optionally fade it.
+    pub fn tag_out(
+        &mut self,
+        id: WindowId,
+        from: [f32; 2],
+        to: [f32; 2],
+        duration: f64,
+        easing: Easing,
+        fade: bool,
+    ) {
+        if let Some(w) = self.wins.get_mut(&id) {
+            w.translate = Offset::animating(from, to, duration, easing);
+            if fade {
+                w.fade.retarget(0.0, duration);
+            }
+        }
+    }
+
     /// Start an open spin: ease the rotation from `from` (radians) to its resting
     /// `0.0` over `duration`. Pairs with [`fade_in`](Self::fade_in). No-op if
     /// untracked.

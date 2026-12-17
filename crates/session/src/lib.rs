@@ -1754,9 +1754,10 @@ impl App {
                 "hide" => Category::Hide,
                 "move" => Category::Move,
                 "tag" | "workspace" => Category::Tag,
+                "tag-out" | "tag_out" => Category::TagOut,
                 _ => {
                     return proto::Reply::Error(format!(
-                        "unknown category '{category}' (open|close|show|hide|move|tag|focus)"
+                        "unknown category '{category}' (open|close|show|hide|move|tag|tag-out|focus)"
                     ));
                 }
             };
@@ -1786,6 +1787,7 @@ impl App {
                 Category::Hide => self.config.anim.hide = sel,
                 Category::Move => self.config.anim.r#move = sel,
                 Category::Tag => self.config.anim.tag = sel,
+                Category::TagOut => self.config.anim.tag_out = sel,
             }
         }
         tracing::info!(category, effect, params = params.len(), "set anim (session-only)");
@@ -1810,6 +1812,7 @@ impl App {
             ("hide", &cur.hide, &def.hide),
             ("move", &cur.r#move, &def.r#move),
             ("tag", &cur.tag, &def.tag),
+            ("tag-out", &cur.tag_out, &def.tag_out),
         ] {
             anims.push(proto::AnimInfo {
                 event: event.to_string(),
@@ -1851,6 +1854,7 @@ impl App {
         let hide = pick("hide", &rr.hide, &g.hide);
         let r#move = pick("move", &rr.r#move, &g.r#move);
         let tag = pick("tag", &rr.tag, &g.tag);
+        let tag_out = pick("tag-out", &rr.tag_out, &g.tag_out);
         let focus = match &rr.focus {
             Some(f) => {
                 overridden.push("focus".to_string());
@@ -1858,7 +1862,7 @@ impl App {
             }
             None => g.focus.clone(),
         };
-        proto::WinAnim { open, close, show, hide, r#move, tag, focus, overridden }
+        proto::WinAnim { open, close, show, hide, r#move, tag, tag_out, focus, overridden }
     }
 
     /// The focus-triggered effect for `id`: a matching rule's `focus`, else the
@@ -2279,8 +2283,30 @@ impl App {
                 }
                 started
             }
-            Category::Move => false,
+            Category::Move | Category::TagOut => false,
         }
+    }
+
+    /// Animate a dwm tag departure from its old visible rect to an edge while
+    /// retaining the mapped window and its pixmap for the next tag visit.
+    fn start_tag_out(&mut self, id: WindowId, old: [f32; 4], new: [f32; 4]) -> bool {
+        let spec = self.config.spec_for(&self.window_match(id), Category::TagOut);
+        let Some((dx, dy, edge, easing)) = spec.blocks.iter().find_map(|block| match block {
+            Primitive::Translate { dx, dy, edge, easing } => Some((*dx, *dy, *edge, *easing)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if !caps_allow(self.caps, &Primitive::Translate { dx, dy, edge, easing }) {
+            return false;
+        }
+        let from = [old[0] - new[0], old[1] - new[1]];
+        let off = resolve_offset(dx, dy, edge, old, self.screen());
+        let to = [from[0] + off[0], from[1] + off[1]];
+        let duration = spec.duration.unwrap_or(self.config.anim.duration);
+        let fade = spec.blocks.iter().any(|b| matches!(b, Primitive::Opacity { .. }));
+        self.windows.tag_out(id, from, to, duration, map_easing(easing), fade);
+        true
     }
 
     /// A window's outer rect `[x, y, w, h]` (border included) as floats — the
@@ -3293,15 +3319,20 @@ impl App {
                 let tag_entry = mv.is_some_and(|(old, new)| {
                     horizontally_offscreen(old, root_width) && !horizontally_offscreen(new, root_width)
                 });
-                let tag_transition = mv.is_some_and(|(old, new)| {
-                    horizontally_offscreen(old, root_width) != horizontally_offscreen(new, root_width)
+                let tag_exit = mv.is_some_and(|(old, new)| {
+                    !horizontally_offscreen(old, root_width) && horizontally_offscreen(new, root_width)
                 });
+                let tag_transition = tag_entry || tag_exit;
                 // dwm parks hidden tag clients at x = -2 * window width, then moves
-                // newly visible clients back onscreen. Animate arrivals only; departing
-                // clients are already outside the composite bounds. This prevents tag
-                // changes from using the ordinary move/wobble animation.
+                // newly visible clients back onscreen. Use tag-specific effects in both
+                // directions instead of ordinary move/wobble animation.
                 if tag_entry && self.redirected && self.gfx.contains_key(&e.window) {
                     self.start_anim(e.window, Category::Tag, false);
+                    self.ensure_frame_timer();
+                } else if tag_exit && self.redirected && self.gfx.contains_key(&e.window)
+                    && let Some((old_rect, new_rect)) = mv
+                    && self.start_tag_out(e.window, old_rect, new_rect)
+                {
                     self.ensure_frame_timer();
                 } else if !tag_transition
                     && !move_animating

@@ -62,7 +62,7 @@ default_opacity = 1.0
 #   ripple   radial "drop in a lake" — per-pixel refraction from the centre out (GPU)
 #   drain    whirlpool — content spirals + shrinks into a vanishing point, no self-fade (GPU)
 [anim]
-# Tip: set any of these live with `ricomctl set <open|close|show|hide|move|tag|focus> <effect> [k=v…]`
+# Tip: set any of these live with `ricomctl set <open|close|show|hide|move|tag|tag-out|focus> <effect> [k=v…]`
 # (session-only — a `ricomctl reload`/SIGHUP reverts to this file). `ricomctl effects` lists params.
 open  = "pop"           # window appears (first map, or a map after a close)
 close = "fade"          # window goes for good (destroyed / withdrawn; any unmap with no WM)
@@ -71,6 +71,8 @@ hide  = "fade"          # the WM unmaps a window but keeps it (workspace switch,
 move  = "wobble"        # window moved/resized
 # Dwm-style offscreen tag switch: animate windows entering view, independently of move.
 tag   = "none"
+# Configure windows leaving view separately from windows entering view.
+tag_out = "none"
 focus = "none"          # in-place effect when a window gains focus: wave | ripple | wobble |
                         # spin | pop | stretch | unroll | slide | reset (snap back to rest) |
                         # none. Per-window: [[rule]] focus = …
@@ -211,7 +213,7 @@ shadow_color = [0.0, 0.0, 0.0]   # drop-shadow colour (RGB)
 # class/instance/window_type match exactly, title matches as a substring,
 # fullscreen matches state) plus the settings it overrides: opacity / blur /
 # shadow / corner_radius / unredir / above / dim, the per-category animations
-# open / close / show / hide / tag / move (a preset name or an explicit [rule.<cat>]
+# open / close / show / hide / tag / tag_out / move (a preset name or an explicit [rule.<cat>]
 # block spec) and the in-place `focus` effect. class/instance/window_type/title
 # are read from the app's own window (the one holding WM_STATE, which is what
 # `xprop` picks on a click), not from a frame the WM wraps around it. Rules apply
