@@ -60,6 +60,7 @@ fn defaults_match_compiled_behaviour() {
     );
     assert_eq!(c.anim.open, AnimSel::Preset("pop".into()));
     assert_eq!(c.anim.close, AnimSel::Preset("fade".into()));
+    assert_eq!(c.anim.tag, AnimSel::Preset("none".into()));
     assert_eq!(c.anim.r#move, AnimSel::Preset("wobble".into()));
     assert_eq!(c.anim.focus, "none");
     assert_eq!((c.burn.seg_scale, c.burn.ember_width), (36.0, 0.07));
@@ -592,6 +593,25 @@ hide = "pop"
     assert!(c.validate().iter().any(|s| s.contains("anim.show") && s.contains("sparkle")));
     let c: Config = toml::from_str("[[rule]]\nmatch = {}\nhide = \"sparkle\"\n").unwrap();
     assert!(c.validate().iter().any(|s| s.contains("rule[0].hide")));
+}
+
+#[test]
+fn tag_animation_is_independent_and_rule_overridable() {
+    let c: Config = toml::from_str(r#"
+[anim]
+move = "wobble"
+tag = "slide"
+
+[[rule]]
+match = { class = "terminal" }
+tag = "fade"
+"#).unwrap();
+    let other = WindowMatch { class: "other".into(), ..Default::default() };
+    let terminal = WindowMatch { class: "terminal".into(), ..Default::default() };
+    assert_eq!(c.spec_for(&other, Category::Move).blocks, [Primitive::Wobble { spring: None, friction: None }]);
+    assert_eq!(c.spec_for(&other, Category::Tag).blocks.len(), 2);
+    assert_eq!(c.spec_for(&terminal, Category::Tag).blocks, FADE_BLOCKS);
+    assert!(c.validate().is_empty());
 }
 
 #[test]

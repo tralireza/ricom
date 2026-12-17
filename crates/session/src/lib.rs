@@ -75,6 +75,12 @@ fn hud_corner(s: &str) -> HudCorner {
     parse_corner(s).unwrap_or(HudCorner::TopRight)
 }
 
+/// True when a window's horizontal extent lies completely outside root bounds.
+/// dwm's showhide() parks hidden tag clients at x = -2 * window width.
+fn horizontally_offscreen(rect: [f32; 4], root_width: f32) -> bool {
+    rect[0] + rect[2] <= 0.0 || rect[0] >= root_width
+}
+
 /// Does an outer rectangle (position, size, uniform border) cover the whole root?
 /// ricom's "fullscreen" test, shared by unredir-if-possible and rule matching.
 fn covers_root(x: i32, y: i32, w: i32, h: i32, bw: i32, rw: i32, rh: i32) -> bool {
@@ -1715,7 +1721,8 @@ impl App {
     /// `ricomctl set <category> <effect> [k=v…]` — live-select a transition's effect
     /// (+ optional params), session-only: mutates `self.config.anim.<category>`, so a
     /// `reload`/SIGHUP reverts. Takes effect on the next open/close/show/hide/move
-    /// (resolved per-window). `focus` is a bare effect name (no params in the current
+    /// (resolved per-window). `tag` applies to windows entering view after an offscreen
+    /// tag switch. `focus` is a bare effect name (no params in the current
     /// model).
     #[cfg(unix)]
     fn set_anim(&mut self, category: &str, effect: &str, params: &[(String, String)]) -> proto::Reply {
@@ -1746,9 +1753,10 @@ impl App {
                 "show" => Category::Show,
                 "hide" => Category::Hide,
                 "move" => Category::Move,
+                "tag" | "workspace" => Category::Tag,
                 _ => {
                     return proto::Reply::Error(format!(
-                        "unknown category '{category}' (open|close|show|hide|move|focus)"
+                        "unknown category '{category}' (open|close|show|hide|move|tag|focus)"
                     ));
                 }
             };
@@ -1777,6 +1785,7 @@ impl App {
                 Category::Show => self.config.anim.show = sel,
                 Category::Hide => self.config.anim.hide = sel,
                 Category::Move => self.config.anim.r#move = sel,
+                Category::Tag => self.config.anim.tag = sel,
             }
         }
         tracing::info!(category, effect, params = params.len(), "set anim (session-only)");
@@ -1800,6 +1809,7 @@ impl App {
             ("show", &cur.show, &def.show),
             ("hide", &cur.hide, &def.hide),
             ("move", &cur.r#move, &def.r#move),
+            ("tag", &cur.tag, &def.tag),
         ] {
             anims.push(proto::AnimInfo {
                 event: event.to_string(),
@@ -1840,6 +1850,7 @@ impl App {
         let show = pick("show", &rr.show, &g.show);
         let hide = pick("hide", &rr.hide, &g.hide);
         let r#move = pick("move", &rr.r#move, &g.r#move);
+        let tag = pick("tag", &rr.tag, &g.tag);
         let focus = match &rr.focus {
             Some(f) => {
                 overridden.push("focus".to_string());
@@ -1847,7 +1858,7 @@ impl App {
             }
             None => g.focus.clone(),
         };
-        proto::WinAnim { open, close, show, hide, r#move, focus, overridden }
+        proto::WinAnim { open, close, show, hide, r#move, tag, focus, overridden }
     }
 
     /// The focus-triggered effect for `id`: a matching rule's `focus`, else the
@@ -2096,7 +2107,7 @@ impl App {
         let spec = self.config.spec_for(&self.window_match(id), cat);
         let dur = spec.duration.unwrap_or(self.config.anim.duration);
         match cat {
-            Category::Open | Category::Show => {
+            Category::Open | Category::Show | Category::Tag => {
                 // Clean slate so blocks absent from the spec leave their property
                 // at rest (a window re-mapped after fading/sliding out).
                 self.windows.reset_transforms(id);
@@ -3246,7 +3257,13 @@ impl App {
                 // Capture the OLD outer rect before `configure` overwrites it — the
                 // wobble mesh lags from here toward the new geometry. Only a mapped,
                 // non-closing window wobbles (skips create-time placement + fade-outs).
-                let old_wobble = self.windows.get(e.window).map(|w| (self.outer_rect(w), w.is_mapped() && !w.closing));
+                let old_wobble = self.windows.get(e.window).map(|w| {
+                    (
+                        self.outer_rect(w),
+                        w.is_mapped() && !w.closing,
+                        w.fade.is_animating() || w.translate.is_animating() || w.wobble.is_some(),
+                    )
+                });
                 self.windows
                     .configure(e.window, e.x, e.y, e.width, e.height, e.border_width, above);
                 // Move/resize wobble: if the resolved `move` spec has a wobble block,
@@ -3265,11 +3282,30 @@ impl App {
                         )),
                         _ => None,
                     });
-                let mv = old_wobble.filter(|&(_, animatable)| animatable).and_then(|(old_rect, _)| {
-                    let new_rect = self.windows.get(e.window).map(|w| self.outer_rect(w))?;
-                    (new_rect != old_rect).then_some((old_rect, new_rect))
+                let move_animating = old_wobble.is_some_and(|(_, _, active)| active);
+                let mv = old_wobble
+                    .filter(|&(_, animatable, _)| animatable)
+                    .and_then(|(old_rect, _, _)| {
+                        let new_rect = self.windows.get(e.window).map(|w| self.outer_rect(w))?;
+                        (new_rect != old_rect).then_some((old_rect, new_rect))
+                    });
+                let root_width = self.x.root_width as f32;
+                let tag_entry = mv.is_some_and(|(old, new)| {
+                    horizontally_offscreen(old, root_width) && !horizontally_offscreen(new, root_width)
                 });
-                if self.redirected
+                let tag_transition = mv.is_some_and(|(old, new)| {
+                    horizontally_offscreen(old, root_width) != horizontally_offscreen(new, root_width)
+                });
+                // dwm parks hidden tag clients at x = -2 * window width, then moves
+                // newly visible clients back onscreen. Animate arrivals only; departing
+                // clients are already outside the composite bounds. This prevents tag
+                // changes from using the ordinary move/wobble animation.
+                if tag_entry && self.redirected && self.gfx.contains_key(&e.window) {
+                    self.start_anim(e.window, Category::Tag, false);
+                    self.ensure_frame_timer();
+                } else if !tag_transition
+                    && !move_animating
+                    && self.redirected
                     && self.caps.mesh // a mesh-less backend (XRender) can't wobble; skip (window just moves)
                     && let Some((spring, friction)) = wobble
                     && let Some((old_rect, new_rect)) = mv

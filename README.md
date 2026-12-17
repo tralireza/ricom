@@ -192,7 +192,7 @@ Working today:
   faded), soft **left+bottom drop shadows**, **rounded corners** (shadow follows the corner), and
   **background blur** — dual-Kawase frost behind translucent windows.
 - **Transition animations** — a composable **animation-block** system: each transition (open / close
-  / show / hide / move) plays a set of layered primitives — **opacity, scale, translate, wobble, wave, ripple, burn, drain** — chosen by a
+  / show / hide / tag / move) plays a set of layered primitives — **opacity, scale, translate, wobble, wave, ripple, burn, drain** — chosen by a
   named preset (`fade`, `pop`, `slide`, `drop`, `boing`, `burn`, `drain`, `wobble`, `stretch`, `unroll`, `minimize`, `spin`, `wave`, `ripple`) or an
   explicit block spec, set globally (`[anim]`) or per-window (`[[rule]]`). Includes the scale-about-centre
   **open/close "pop"**, **wobbly-windows** (a spring-mesh move/resize jelly on a dedicated GL mesh path),
@@ -545,7 +545,7 @@ loadavg-style 1m/5m/15m FPS + render-time meter (SIGUSR1 / HUD block), region-le
 culling (skip windows/pixels hidden behind an opaque one), `use-damage` partial repaint
 (EGL buffer-age; repaint only the changed region), and a composable transition-animation system —
 layered primitives (opacity / scale / translate / wobble / wave / ripple / spin / drain / burn) selected per
-transition (open / close / show / hide / move) by a named preset or explicit block spec, globally or per-rule: pop,
+transition (open / close / show / hide / tag / move) by a named preset or explicit block spec, globally or per-rule: pop,
 slide/drop, boing (spring-mesh spawn), wobbly-windows, burn dissolve, directional stretch/unroll,
 minimize (shrink-to-point genie), a GPU spin (rotate-about-centre), a traveling wave, a radial ripple
 (per-pixel refraction), and a whirlpool drain (a destructive close, or a non-destructive `animate` drain-to-a-point);

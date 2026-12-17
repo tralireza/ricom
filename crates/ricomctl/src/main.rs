@@ -31,7 +31,7 @@ COMMANDS:
     unredir <state>   Fullscreen compositor bypass: on (allow, perf default) |
                       off (always composite, so effects show) | toggle
     list              List tracked windows
-    get               Show each transition's (open|close|show|hide|move|focus)
+    get               Show each transition's (open|close|show|hide|move|tag|focus)
                       effect + params, current vs the compiled default
     inspect <win>     Show one window (id: decimal or 0x hex)
     notify <text> [s] Show an on-screen message for [s] seconds (default: config)
@@ -378,6 +378,7 @@ fn print_window_detail(w: &proto::WinInfo) {
             ("show", &a.show),
             ("hide", &a.hide),
             ("move", &a.r#move),
+            ("tag", &a.tag),
             ("focus", &a.focus),
         ];
         for (cat, val) in rows {

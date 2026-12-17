@@ -97,6 +97,9 @@ pub struct Rule {
     pub show: Option<AnimSel>,
     /// Override the hide animation. `None` = use the global `[anim] hide`.
     pub hide: Option<AnimSel>,
+    /// Override animation for windows entering a selected tag/workspace.
+    /// `None` = use global `[anim] tag`.
+    pub tag: Option<AnimSel>,
     /// Override the move/resize animation. `None` = use the global `[anim] move`.
     #[serde(rename = "move")]
     pub r#move: Option<AnimSel>,
@@ -133,6 +136,7 @@ pub struct RuleResult {
     pub close: Option<AnimSpec>,
     pub show: Option<AnimSpec>,
     pub hide: Option<AnimSpec>,
+    pub tag: Option<AnimSpec>,
     pub r#move: Option<AnimSpec>,
     /// Resolved focus effect name (`None` = fall back to `[anim] focus`).
     pub focus: Option<String>,
@@ -347,6 +351,8 @@ pub enum Category {
     Show,
     /// The window unmaps but lives on (workspace switch, minimise).
     Hide,
+    /// A window moves from offscreen into view during a tag/workspace switch.
+    Tag,
     Move,
 }
 
@@ -518,7 +524,7 @@ impl Primitive {
     /// open/close/show/hide accept any transform; move only geometry blocks.
     fn valid_for(&self, cat: Category) -> bool {
         match cat {
-            Category::Open | Category::Close | Category::Show | Category::Hide => true,
+            Category::Open | Category::Close | Category::Show | Category::Hide | Category::Tag => true,
             Category::Move => matches!(self, Primitive::Wobble { .. } | Primitive::Translate { .. }),
         }
     }
@@ -755,7 +761,7 @@ pub fn anim_spec_from(effect: &str, params: &[(String, String)]) -> Result<AnimS
     Ok(AnimSpec { duration, blocks: vec![block] })
 }
 
-/// Open / close / show / hide / move animation selection + shared primitive param defaults.
+/// Open / close / show / hide / tag / move animation selection + shared primitive param defaults.
 /// Replaces the old `[fade]` and `[animation]` blocks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -810,6 +816,8 @@ pub struct Anim {
     /// Hide animation (window unmapped but not closed: workspace switch, minimise).
     /// Default preset `"fade"`.
     pub hide: AnimSel,
+    /// Tag/workspace entry animation. Default preset `"none"`.
+    pub tag: AnimSel,
     /// Move/resize animation. Default preset `"wobble"`.
     #[serde(rename = "move")]
     pub r#move: AnimSel,
@@ -827,6 +835,7 @@ impl Anim {
             Category::Close => &self.close,
             Category::Show => &self.show,
             Category::Hide => &self.hide,
+            Category::Tag => &self.tag,
             Category::Move => &self.r#move,
         }
     }
@@ -921,6 +930,7 @@ impl Default for Anim {
             close: AnimSel::Preset("fade".into()),
             show: AnimSel::Preset("fade".into()),
             hide: AnimSel::Preset("fade".into()),
+            tag: AnimSel::Preset("none".into()),
             r#move: AnimSel::Preset("wobble".into()),
             focus: "none".into(),
         }
@@ -1065,6 +1075,7 @@ impl Config {
         chg!("anim.close", prev.anim.close, self.anim.close);
         chg!("anim.show", prev.anim.show, self.anim.show);
         chg!("anim.hide", prev.anim.hide, self.anim.hide);
+        chg!("anim.tag", prev.anim.tag, self.anim.tag);
         chg!("anim.move", prev.anim.r#move, self.anim.r#move);
         chg!("anim.focus", prev.anim.focus, self.anim.focus);
         chg!("shadow.enabled", prev.shadow.enabled, self.shadow.enabled);
@@ -1163,6 +1174,9 @@ impl Config {
                 if let Some(s) = &rule.hide {
                     r.hide = Some(expand_sel(s));
                 }
+                if let Some(s) = &rule.tag {
+                    r.tag = Some(expand_sel(s));
+                }
                 if let Some(s) = &rule.r#move {
                     r.r#move = Some(expand_sel(s));
                 }
@@ -1181,6 +1195,7 @@ impl Config {
             Category::Close => self.resolve(w).close,
             Category::Show => self.resolve(w).show,
             Category::Hide => self.resolve(w).hide,
+            Category::Tag => self.resolve(w).tag,
             Category::Move => self.resolve(w).r#move,
         };
         over.unwrap_or_else(|| expand_sel(self.anim.sel(cat)))
@@ -1196,6 +1211,7 @@ impl Config {
             ("anim.close", &self.anim.close, Category::Close),
             ("anim.show", &self.anim.show, Category::Show),
             ("anim.hide", &self.anim.hide, Category::Hide),
+            ("anim.tag", &self.anim.tag, Category::Tag),
             ("anim.move", &self.anim.r#move, Category::Move),
         ] {
             validate_sel(label, sel, cat, &mut warns);
@@ -1228,6 +1244,9 @@ impl Config {
             }
             if let Some(s) = &rule.hide {
                 validate_sel(&format!("rule[{i}].hide"), s, Category::Hide, &mut warns);
+            }
+            if let Some(s) = &rule.tag {
+                validate_sel(&format!("rule[{i}].tag"), s, Category::Tag, &mut warns);
             }
             if let Some(s) = &rule.r#move {
                 validate_sel(&format!("rule[{i}].move"), s, Category::Move, &mut warns);
