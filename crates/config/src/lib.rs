@@ -97,10 +97,12 @@ pub struct Rule {
     pub show: Option<AnimSel>,
     /// Override the hide animation. `None` = use the global `[anim] hide`.
     pub hide: Option<AnimSel>,
-    /// Override animation for windows entering a selected tag/workspace.
-    /// `None` = use global `[anim] tag`.
+    /// Override both tag/workspace animations. More specific `tag_in` or `tag_out`
+    /// overrides take precedence.
     pub tag: Option<AnimSel>,
-    /// Override animation for windows leaving a selected tag/workspace.
+    /// Override windows entering a selected tag/workspace.
+    pub tag_in: Option<AnimSel>,
+    /// Override windows leaving a selected tag/workspace.
     pub tag_out: Option<AnimSel>,
     /// Override the move/resize animation. `None` = use the global `[anim] move`.
     #[serde(rename = "move")]
@@ -139,6 +141,7 @@ pub struct RuleResult {
     pub show: Option<AnimSpec>,
     pub hide: Option<AnimSpec>,
     pub tag: Option<AnimSpec>,
+    pub tag_in: Option<AnimSpec>,
     pub tag_out: Option<AnimSpec>,
     pub r#move: Option<AnimSpec>,
     /// Resolved focus effect name (`None` = fall back to `[anim] focus`).
@@ -354,8 +357,10 @@ pub enum Category {
     Show,
     /// The window unmaps but lives on (workspace switch, minimise).
     Hide,
-    /// A window moves from offscreen into view during a tag/workspace switch.
+    /// Shared tag/workspace animation (shorthand for both directions).
     Tag,
+    /// A window moves from offscreen into view during a tag/workspace switch.
+    TagIn,
     /// A window moves out of view during a tag/workspace switch.
     TagOut,
     Move,
@@ -529,7 +534,7 @@ impl Primitive {
     /// open/close/show/hide accept any transform; move only geometry blocks.
     fn valid_for(&self, cat: Category) -> bool {
         match cat {
-            Category::Open | Category::Close | Category::Show | Category::Hide | Category::Tag => true,
+            Category::Open | Category::Close | Category::Show | Category::Hide | Category::Tag | Category::TagIn => true,
             Category::TagOut => matches!(self, Primitive::Opacity { .. } | Primitive::Translate { .. }),
             Category::Move => matches!(self, Primitive::Wobble { .. } | Primitive::Translate { .. }),
         }
@@ -822,10 +827,12 @@ pub struct Anim {
     /// Hide animation (window unmapped but not closed: workspace switch, minimise).
     /// Default preset `"fade"`.
     pub hide: AnimSel,
-    /// Tag/workspace entry animation. Default preset `"none"`.
-    pub tag: AnimSel,
-    /// Tag/workspace exit animation. Default preset "none".
-    pub tag_out: AnimSel,
+    /// Shared tag/workspace animation. `None` leaves both directions to their specific keys.
+    pub tag: Option<AnimSel>,
+    /// Tag/workspace entry animation. Overrides `tag`; defaults to `tag`.
+    pub tag_in: Option<AnimSel>,
+    /// Tag/workspace exit animation. Overrides `tag`; defaults to `tag`.
+    pub tag_out: Option<AnimSel>,
     /// Move/resize animation. Default preset `"wobble"`.
     #[serde(rename = "move")]
     pub r#move: AnimSel,
@@ -835,20 +842,6 @@ pub struct Anim {
     pub focus: String,
 }
 
-impl Anim {
-    /// The selection for a category.
-    fn sel(&self, cat: Category) -> &AnimSel {
-        match cat {
-            Category::Open => &self.open,
-            Category::Close => &self.close,
-            Category::Show => &self.show,
-            Category::Hide => &self.hide,
-            Category::Tag => &self.tag,
-            Category::TagOut => &self.tag_out,
-            Category::Move => &self.r#move,
-        }
-    }
-}
 
 /// Left+bottom drop shadows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -939,8 +932,9 @@ impl Default for Anim {
             close: AnimSel::Preset("fade".into()),
             show: AnimSel::Preset("fade".into()),
             hide: AnimSel::Preset("fade".into()),
-            tag: AnimSel::Preset("none".into()),
-            tag_out: AnimSel::Preset("none".into()),
+            tag: None,
+            tag_in: None,
+            tag_out: None,
             r#move: AnimSel::Preset("wobble".into()),
             focus: "none".into(),
         }
@@ -1086,6 +1080,7 @@ impl Config {
         chg!("anim.show", prev.anim.show, self.anim.show);
         chg!("anim.hide", prev.anim.hide, self.anim.hide);
         chg!("anim.tag", prev.anim.tag, self.anim.tag);
+        chg!("anim.tag_in", prev.anim.tag_in, self.anim.tag_in);
         chg!("anim.tag_out", prev.anim.tag_out, self.anim.tag_out);
         chg!("anim.move", prev.anim.r#move, self.anim.r#move);
         chg!("anim.focus", prev.anim.focus, self.anim.focus);
@@ -1188,6 +1183,9 @@ impl Config {
                 if let Some(s) = &rule.tag {
                     r.tag = Some(expand_sel(s));
                 }
+                if let Some(s) = &rule.tag_in {
+                    r.tag_in = Some(expand_sel(s));
+                }
                 if let Some(s) = &rule.tag_out {
                     r.tag_out = Some(expand_sel(s));
                 }
@@ -1204,16 +1202,41 @@ impl Config {
     /// override, else the global `[anim]` default. Always concrete (preset names
     /// already expanded), so `session` can drive `wm` directly.
     pub fn spec_for(&self, w: &WindowMatch, cat: Category) -> AnimSpec {
-        let over = match cat {
-            Category::Open => self.resolve(w).open,
-            Category::Close => self.resolve(w).close,
-            Category::Show => self.resolve(w).show,
-            Category::Hide => self.resolve(w).hide,
-            Category::Tag => self.resolve(w).tag,
-            Category::TagOut => self.resolve(w).tag_out,
-            Category::Move => self.resolve(w).r#move,
+        let rules = self.resolve(w);
+        let rule_tag = rules.tag;
+        let global_tag = self.anim.tag.as_ref().map(expand_sel);
+        let selected = match cat {
+            Category::Tag => rule_tag.or(global_tag),
+            Category::TagIn => rules
+                .tag_in
+                .or_else(|| rule_tag.clone())
+                .or_else(|| self.anim.tag_in.as_ref().map(expand_sel))
+                .or(global_tag.clone()),
+            Category::TagOut => rules
+                .tag_out
+                .or(rule_tag)
+                .or_else(|| self.anim.tag_out.as_ref().map(expand_sel))
+                .or(global_tag),
+            Category::Open => rules.open,
+            Category::Close => rules.close,
+            Category::Show => rules.show,
+            Category::Hide => rules.hide,
+            Category::Move => rules.r#move,
         };
-        over.unwrap_or_else(|| expand_sel(self.anim.sel(cat)))
+        if let Some(spec) = selected {
+            return spec;
+        }
+        let global = match cat {
+            Category::Tag | Category::TagIn | Category::TagOut => {
+                return AnimSpec::default();
+            }
+            Category::Open => &self.anim.open,
+            Category::Close => &self.anim.close,
+            Category::Show => &self.anim.show,
+            Category::Hide => &self.anim.hide,
+            Category::Move => &self.anim.r#move,
+        };
+        expand_sel(global)
     }
 
     /// Non-fatal config problems to log at load (never rejects — parsing already
@@ -1226,11 +1249,19 @@ impl Config {
             ("anim.close", &self.anim.close, Category::Close),
             ("anim.show", &self.anim.show, Category::Show),
             ("anim.hide", &self.anim.hide, Category::Hide),
-            ("anim.tag", &self.anim.tag, Category::Tag),
-            ("anim.tag_out", &self.anim.tag_out, Category::TagOut),
             ("anim.move", &self.anim.r#move, Category::Move),
         ] {
             validate_sel(label, sel, cat, &mut warns);
+        }
+        if let Some(sel) = &self.anim.tag {
+            validate_sel("anim.tag", sel, Category::Tag, &mut warns);
+            validate_sel("anim.tag", sel, Category::TagOut, &mut warns);
+        }
+        if let Some(sel) = &self.anim.tag_in {
+            validate_sel("anim.tag_in", sel, Category::TagIn, &mut warns);
+        }
+        if let Some(sel) = &self.anim.tag_out {
+            validate_sel("anim.tag_out", sel, Category::TagOut, &mut warns);
         }
         if !FOCUS_EFFECTS.contains(&self.anim.focus.as_str()) {
             warns.push(format!("anim.focus: unknown effect {:?} (no focus animation)", self.anim.focus));
@@ -1263,6 +1294,10 @@ impl Config {
             }
             if let Some(s) = &rule.tag {
                 validate_sel(&format!("rule[{i}].tag"), s, Category::Tag, &mut warns);
+                validate_sel(&format!("rule[{i}].tag"), s, Category::TagOut, &mut warns);
+            }
+            if let Some(s) = &rule.tag_in {
+                validate_sel(&format!("rule[{i}].tag_in"), s, Category::TagIn, &mut warns);
             }
             if let Some(s) = &rule.tag_out {
                 validate_sel(&format!("rule[{i}].tag_out"), s, Category::TagOut, &mut warns);

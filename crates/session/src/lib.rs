@@ -40,7 +40,7 @@ const SPIN_DEFAULT_DEG: f64 = 360.0;
 /// How many levels `toplevel_of` climbs from a client (or a child window of one, where
 /// X input focus may sit) to its tracked top-level before giving up.
 const TOPLEVEL_SEARCH_DEPTH: usize = 8;
-use config::{Axis, Category, Config, Edge, FocusSource, OsdEffect, Primitive, RuleResult, WindowMatch};
+use config::{AnimSel, Axis, Category, Config, Edge, FocusSource, OsdEffect, Primitive, RuleResult, WindowMatch};
 use wm::anim::Fade;
 use wm::{Win, WindowId, WindowStack};
 use xconn::{DisplayInfo, XConn};
@@ -1721,8 +1721,8 @@ impl App {
     /// `ricomctl set <category> <effect> [k=v…]` — live-select a transition's effect
     /// (+ optional params), session-only: mutates `self.config.anim.<category>`, so a
     /// `reload`/SIGHUP reverts. Takes effect on the next open/close/show/hide/move
-    /// (resolved per-window). `tag` applies to windows entering view after an offscreen
-    /// tag switch. `focus` is a bare effect name (no params in the current
+    /// (resolved per-window). `tag` sets both tag directions; `tag-in`/`tag-out`
+    /// override one direction. `focus` is a bare effect name (no params in the current
     /// model).
     #[cfg(unix)]
     fn set_anim(&mut self, category: &str, effect: &str, params: &[(String, String)]) -> proto::Reply {
@@ -1754,10 +1754,11 @@ impl App {
                 "hide" => Category::Hide,
                 "move" => Category::Move,
                 "tag" | "workspace" => Category::Tag,
+                "tag-in" | "tag_in" => Category::TagIn,
                 "tag-out" | "tag_out" => Category::TagOut,
                 _ => {
                     return proto::Reply::Error(format!(
-                        "unknown category '{category}' (open|close|show|hide|move|tag|tag-out|focus)"
+                        "unknown category '{category}' (open|close|show|hide|move|tag|tag-in|tag-out|focus)"
                     ));
                 }
             };
@@ -1786,8 +1787,13 @@ impl App {
                 Category::Show => self.config.anim.show = sel,
                 Category::Hide => self.config.anim.hide = sel,
                 Category::Move => self.config.anim.r#move = sel,
-                Category::Tag => self.config.anim.tag = sel,
-                Category::TagOut => self.config.anim.tag_out = sel,
+                Category::Tag => {
+                    self.config.anim.tag = Some(sel);
+                    self.config.anim.tag_in = None;
+                    self.config.anim.tag_out = None;
+                }
+                Category::TagIn => self.config.anim.tag_in = Some(sel),
+                Category::TagOut => self.config.anim.tag_out = Some(sel),
             }
         }
         tracing::info!(category, effect, params = params.len(), "set anim (session-only)");
@@ -1804,15 +1810,20 @@ impl App {
     fn get_anim(&self) -> proto::Reply {
         let cur = &self.config.anim;
         let def = config::Anim::default();
-        let mut anims = Vec::with_capacity(6);
+        let none = AnimSel::Preset("none".to_string());
+        let tag = cur.tag.as_ref().unwrap_or(&none);
+        let tag_in = cur.tag_in.as_ref().or(cur.tag.as_ref()).unwrap_or(&none);
+        let tag_out = cur.tag_out.as_ref().or(cur.tag.as_ref()).unwrap_or(&none);
+        let default_tag = def.tag.as_ref().unwrap_or(&none);
+        let default_tag_in = def.tag_in.as_ref().or(def.tag.as_ref()).unwrap_or(&none);
+        let default_tag_out = def.tag_out.as_ref().or(def.tag.as_ref()).unwrap_or(&none);
+        let mut anims = Vec::with_capacity(8);
         for (event, c, d) in [
             ("open", &cur.open, &def.open),
             ("close", &cur.close, &def.close),
             ("show", &cur.show, &def.show),
             ("hide", &cur.hide, &def.hide),
             ("move", &cur.r#move, &def.r#move),
-            ("tag", &cur.tag, &def.tag),
-            ("tag-out", &cur.tag_out, &def.tag_out),
         ] {
             anims.push(proto::AnimInfo {
                 event: event.to_string(),
@@ -1820,6 +1831,19 @@ impl App {
                 params: config::effective_params(c, cur),
                 default_effect: d.label(),
                 default_params: config::effective_params(d, &def),
+            });
+        }
+        for (event, current, default) in [
+            ("tag", tag, default_tag),
+            ("tag-in", tag_in, default_tag_in),
+            ("tag-out", tag_out, default_tag_out),
+        ] {
+            anims.push(proto::AnimInfo {
+                event: event.to_string(),
+                effect: current.label(),
+                params: config::effective_params(current, cur),
+                default_effect: default.label(),
+                default_params: config::effective_params(default, &def),
             });
         }
         anims.push(proto::AnimInfo {
@@ -1853,8 +1877,21 @@ impl App {
         let show = pick("show", &rr.show, &g.show);
         let hide = pick("hide", &rr.hide, &g.hide);
         let r#move = pick("move", &rr.r#move, &g.r#move);
-        let tag = pick("tag", &rr.tag, &g.tag);
-        let tag_out = pick("tag-out", &rr.tag_out, &g.tag_out);
+        let none = AnimSel::Preset("none".to_string());
+        let global_tag = g.tag.as_ref().unwrap_or(&none);
+        let global_tag_in = g.tag_in.as_ref().or(g.tag.as_ref()).unwrap_or(&none);
+        let global_tag_out = g.tag_out.as_ref().or(g.tag.as_ref()).unwrap_or(&none);
+        let tag_in_rule = rr.tag_in.as_ref().or(rr.tag.as_ref());
+        let tag_in = pick("tag-in", &tag_in_rule.cloned(), global_tag_in);
+        let tag_out_rule = rr.tag_out.as_ref().or(rr.tag.as_ref());
+        let tag_out = pick("tag-out", &tag_out_rule.cloned(), global_tag_out);
+        let tag = match &rr.tag {
+            Some(spec) => {
+                overridden.push("tag".to_string());
+                spec.label()
+            }
+            None => global_tag.label(),
+        };
         let focus = match &rr.focus {
             Some(f) => {
                 overridden.push("focus".to_string());
@@ -1862,7 +1899,7 @@ impl App {
             }
             None => g.focus.clone(),
         };
-        proto::WinAnim { open, close, show, hide, r#move, tag, tag_out, focus, overridden }
+        proto::WinAnim { open, close, show, hide, r#move, tag, tag_in, tag_out, focus, overridden }
     }
 
     /// The focus-triggered effect for `id`: a matching rule's `focus`, else the
@@ -2111,7 +2148,7 @@ impl App {
         let spec = self.config.spec_for(&self.window_match(id), cat);
         let dur = spec.duration.unwrap_or(self.config.anim.duration);
         match cat {
-            Category::Open | Category::Show | Category::Tag => {
+            Category::Open | Category::Show | Category::TagIn => {
                 // Clean slate so blocks absent from the spec leave their property
                 // at rest (a window re-mapped after fading/sliding out).
                 self.windows.reset_transforms(id);
@@ -2283,7 +2320,7 @@ impl App {
                 }
                 started
             }
-            Category::Move | Category::TagOut => false,
+            Category::Tag | Category::Move | Category::TagOut => false,
         }
     }
 
@@ -3327,7 +3364,7 @@ impl App {
                 // newly visible clients back onscreen. Use tag-specific effects in both
                 // directions instead of ordinary move/wobble animation.
                 if tag_entry && self.redirected && self.gfx.contains_key(&e.window) {
-                    self.start_anim(e.window, Category::Tag, false);
+                    self.start_anim(e.window, Category::TagIn, false);
                     self.ensure_frame_timer();
                 } else if tag_exit && self.redirected && self.gfx.contains_key(&e.window)
                     && let Some((old_rect, new_rect)) = mv

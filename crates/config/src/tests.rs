@@ -60,8 +60,9 @@ fn defaults_match_compiled_behaviour() {
     );
     assert_eq!(c.anim.open, AnimSel::Preset("pop".into()));
     assert_eq!(c.anim.close, AnimSel::Preset("fade".into()));
-    assert_eq!(c.anim.tag, AnimSel::Preset("none".into()));
-    assert_eq!(c.anim.tag_out, AnimSel::Preset("none".into()));
+    assert_eq!(c.anim.tag, None);
+    assert_eq!(c.anim.tag_in, None);
+    assert_eq!(c.anim.tag_out, None);
     assert_eq!(c.anim.r#move, AnimSel::Preset("wobble".into()));
     assert_eq!(c.anim.focus, "none");
     assert_eq!((c.burn.seg_scale, c.burn.ember_width), (36.0, 0.07));
@@ -598,11 +599,18 @@ hide = "pop"
 
 #[test]
 fn tag_animation_is_independent_and_rule_overridable() {
+    let shared: Config = toml::from_str("[anim]\ntag = \"slide\"\n").unwrap();
+    let any = WindowMatch::default();
+    assert_eq!(
+        shared.spec_for(&any, Category::TagIn).blocks,
+        shared.spec_for(&any, Category::TagOut).blocks
+    );
+
     let c: Config = toml::from_str(r#"
 [anim]
 move = "wobble"
 tag = "slide"
-tag_out = "fade"
+tag_in = "fade"
 
 [[rule]]
 match = { class = "terminal" }
@@ -613,8 +621,9 @@ tag_out = { blocks = [ { block = "opacity" }, { block = "translate", edge = "top
     let terminal = WindowMatch { class: "terminal".into(), ..Default::default() };
     assert_eq!(c.spec_for(&other, Category::Move).blocks, [Primitive::Wobble { spring: None, friction: None }]);
     assert_eq!(c.spec_for(&other, Category::Tag).blocks.len(), 2);
-    assert_eq!(c.spec_for(&terminal, Category::Tag).blocks, FADE_BLOCKS);
-    assert_eq!(c.spec_for(&other, Category::TagOut).blocks, FADE_BLOCKS);
+    assert_eq!(c.spec_for(&other, Category::TagIn).blocks, FADE_BLOCKS);
+    assert_eq!(c.spec_for(&other, Category::TagOut).blocks.len(), 2);
+    assert_eq!(c.spec_for(&terminal, Category::TagIn).blocks, FADE_BLOCKS);
     assert_eq!(c.spec_for(&terminal, Category::TagOut).blocks.len(), 2);
     assert!(c.validate().is_empty());
 }

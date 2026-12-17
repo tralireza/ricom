@@ -59,7 +59,7 @@ pub enum Command {
         params: Vec<(String, String)>,
     },
     /// Live-select the effect (preset name + optional params) for a transition category
-    /// (`open`/`close`/`show`/`hide`/`move`/`tag`/`tag-out`/`focus`) — session-only (a `Reload`/SIGHUP
+    /// (`open`/`close`/`show`/`hide`/`move`/`tag`/`tag-in`/`tag-out`/`focus`) — session-only (a `Reload`/SIGHUP
     /// reverts). The server validates the category, effect, and each param.
     SetAnim {
         /// `"open"` | `"close"` | `"show"` | `"hide"` | `"move"` | `"tag"` | `"tag-out"` | `"focus"`.
@@ -254,9 +254,11 @@ pub struct WinAnim {
     #[serde(default)]
     pub tag: String,
     #[serde(default)]
+    pub tag_in: String,
+    #[serde(default)]
     pub tag_out: String,
     pub focus: String,
-    /// Which of `open`/`close`/`show`/`hide`/`move`/`tag`/`tag-out`/`focus` a rule overrides.
+    /// Which of `open`/`close`/`show`/`hide`/`move`/`tag`/`tag-in`/`tag-out`/`focus` a rule overrides.
     pub overridden: Vec<String>,
 }
 

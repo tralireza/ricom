@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/051b89cc-22a2-4cf1-8b9a-7aa63c9bef39
 ## Highlights
 
 - **A real animation engine — not a fixed effect list.** Every window transition (open · close ·
-  show · hide · tag · tag-out · move) is a recipe over composable primitives — opacity, scale, translate, spring-wobble, GPU
+  show · hide · tag · tag-in · tag-out · move) is a recipe over composable primitives — opacity, scale, translate, spring-wobble, GPU
   spin, radial ripple, noise-dissolve — chosen by a preset or hand-composed, applied globally or per-app, and
   live-reloaded from TOML on `SIGHUP`. Windows *boing* in, *spin* out, *stretch* open from a centre
   line, *dissolve* into embers, or slide off-screen — your call.
@@ -452,8 +452,9 @@ show  = "fade"                  # the WM brings back a window it hid (workspace 
 hide  = "fade"                  # the WM unmaps a window but keeps it (workspace switch, minimise)
 move  = "wobble"
 # Dwm-style offscreen workspace switches have independent enter/exit animations.
-# Configure as [anim.tag] and [anim.tag_out] block specs.
+# `tag` sets both directions; specific keys override it.
 tag = "none"
+tag_in = "none"
 tag_out = "none"
 duration = 0.2                  # default seconds (opacity / scale / translate)
 scale_from = 0.85               # default `scale` start factor (open) / end factor (close)
@@ -549,7 +550,7 @@ loadavg-style 1m/5m/15m FPS + render-time meter (SIGUSR1 / HUD block), region-le
 culling (skip windows/pixels hidden behind an opaque one), `use-damage` partial repaint
 (EGL buffer-age; repaint only the changed region), and a composable transition-animation system —
 layered primitives (opacity / scale / translate / wobble / wave / ripple / spin / drain / burn) selected per
-transition (open / close / show / hide / tag / tag-out / move) by a named preset or explicit block spec, globally or per-rule: pop,
+transition (open / close / show / hide / tag / tag-in / tag-out / move) by a named preset or explicit block spec, globally or per-rule: pop,
 slide/drop, boing (spring-mesh spawn), wobbly-windows, burn dissolve, directional stretch/unroll,
 minimize (shrink-to-point genie), a GPU spin (rotate-about-centre), a traveling wave, a radial ripple
 (per-pixel refraction), and a whirlpool drain (a destructive close, or a non-destructive `animate` drain-to-a-point);
